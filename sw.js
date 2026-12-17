@@ -2,7 +2,7 @@
 // Fleet Inspection only; no changes to IndexedDB or localStorage.
 const SCOPE = new URL(self.registration.scope);
 const PREFIX = 'xtreme-fleet-inspection:' + SCOPE.pathname + ':';
-const CACHE = PREFIX + 'v3.1.0';
+const CACHE = PREFIX + 'v3.2.0';
 const FILES = ['index.html','fleet.js','cloud-config.js','manifest.json','logo.png','icon-192.png','icon-512.png'];
 const ASSETS = new Map(FILES.map(file => [new URL(file,SCOPE).pathname,new URL(file,SCOPE).href]));
 const INDEX = new URL('index.html',SCOPE).href;
@@ -30,23 +30,20 @@ self.addEventListener('activate',event=>{
     await self.clients.claim();
   })());
 });
-async function networkFirst(request,key,isNavigation){
+// Serve the installed app immediately. New versions are fetched atomically
+// during worker installation, not by replacing individual cached files.
+async function offlineFirst(request,key,isNavigation){
   const cache=await caches.open(CACHE);
+  const stored=await cache.match(key);
+  if(stored)return stored;
   try{
-    const controller=new AbortController();
-    const timer=setTimeout(()=>controller.abort(),6000);
-    let response;
-    try{response=await fetch(request,{cache:'no-store',signal:controller.signal});}
-    finally{clearTimeout(timer);}
-    if(!response.ok)throw Error('HTTP '+response.status);
-    if(response.status===200 && !response.redirected){
+    const response=await fetch(request,{cache:'no-store'});
+    if(response.ok && response.status===200 && !response.redirected){
       try{await cache.put(key,response.clone());}catch(e){console.warn('Caché Fleet:',e);}
     }
     return response;
   }catch(e){
-    const stored=await cache.match(key);
-    if(stored)return stored;
-    if(isNavigation)return new Response('Fleet Inspection no está disponible sin conexión. Abre la aplicación con Internet una vez.',{status:503,headers:{'Content-Type':'text/plain;charset=utf-8'}});
+    if(isNavigation)return new Response('Fleet Inspection requiere una primera apertura con Internet para preparar el modo offline.',{status:503,headers:{'Content-Type':'text/plain;charset=utf-8'}});
     return new Response('Recurso no disponible sin conexión',{status:503});
   }
 }
@@ -59,5 +56,5 @@ self.addEventListener('fetch',event=>{
   const navigation=request.mode==='navigate'&&(url.pathname===SCOPE.pathname||url.pathname===new URL('index.html',SCOPE).pathname);
   const key=navigation?INDEX:ASSETS.get(url.pathname);
   if(!key)return;
-  event.respondWith(networkFirst(request,key,navigation));
+  event.respondWith(offlineFirst(request,key,navigation));
 });
